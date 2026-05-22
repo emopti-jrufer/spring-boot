@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -67,6 +68,7 @@ import org.springframework.messaging.simp.stomp.StompHeaders;
 import org.springframework.messaging.simp.stomp.StompSession;
 import org.springframework.messaging.simp.stomp.StompSessionHandler;
 import org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.client.RestTemplate;
@@ -146,6 +148,48 @@ class WebSocketMessagingAutoConfigurationTests {
 		Iterator<MessageConverter> defaultIterator = defaultConverters.iterator();
 		while (customizedIterator.hasNext()) {
 			assertThat(customizedIterator.next()).isInstanceOf(defaultIterator.next().getClass());
+		}
+	}
+
+	@Test
+	void bug() {
+		CustomAsyncExecutor expectedExecutor = new CustomAsyncExecutor();
+		expectedExecutor.setPhase(12);
+		this.context.register(WebSocketMessagingConfiguration.class);
+		this.context.registerBean("testExecutor", AsyncTaskExecutor.class, () -> expectedExecutor);
+		this.context.refresh();
+
+		assertThat(this.context.getBean("testExecutor", Executor.class)).isSameAs(expectedExecutor);
+		assertThat(this.context.getBean("clientInboundChannelExecutor", Executor.class)).isSameAs(expectedExecutor);
+		// Following assertion checks to ensure registered executor bean name has not changed
+		assertThat(this.context.getBean("testExecutor", CustomAsyncExecutor.class).beanName).isSameAs("testExecutor");
+
+		// The following assertion shows afterPropertiesSetCount is called multiple times.
+		assertThat(expectedExecutor.afterPropertiesSetCount.get()).isEqualTo(1);
+
+		// The following assertion shows setBeanName is called multiple times.
+		assertThat(expectedExecutor.setBeanNameCount.get()).isEqualTo(1);
+
+		// The following assertion shows another place where `org.springframework.messaging.simp.config.AbstractMessageBrokerConfiguration` will modify the existing bean
+		assertThat(this.context.getBean("testExecutor", CustomAsyncExecutor.class).getPhase()).isSameAs(12);
+	}
+
+	private static class CustomAsyncExecutor extends ThreadPoolTaskExecutor {
+		@Nullable
+		private String beanName;
+		private final AtomicInteger setBeanNameCount = new AtomicInteger();
+		private final AtomicInteger afterPropertiesSetCount = new AtomicInteger();
+
+		@Override
+		public void setBeanName(String name) {
+			super.setBeanName(name);
+			this.beanName = name;
+		}
+
+		@Override
+		public void afterPropertiesSet() {
+			super.afterPropertiesSet();
+			this.afterPropertiesSetCount.incrementAndGet();
 		}
 	}
 
